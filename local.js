@@ -14,10 +14,20 @@ export function seed(db){
  const names=['Aisha Kareem','Nihal Ali','Riya Thomas','Adil Rahman','Sara Joseph']
  const clients=['Anjali Menon','Nikhil Das','Fathima P','Joel George','Nisha Nair','Rahul Dev','Maya Roy','Samir Khan','Arya K','Arjun Kumar','Leena Paul','Haris A']
  for(let i=1;i<=5;i++)db.prepare('UPDATE lines SET name=? WHERE id=?').run(names[i-1],i)
+ // Each sample staff member has a distinct profile so the scorecard shows realistic differences.
+ const profiles={1:{reply:3,stages:['Enquiry','Paid','Delivered','Paid','Draft','Quoted','Delivered','Lost']},2:{reply:14,stages:['Quoted','Paid','Enquiry','Lost','Delivered','Quoted','Enquiry','Lost']},3:{reply:48,stages:['Quoted','Enquiry','Paid','Lost','Enquiry','Quoted','Draft','Lost']},4:{reply:5,stages:['Enquiry','Quoted','Lost','Enquiry','Quoted','Lost','Paid','Enquiry']},5:{reply:95,stages:['Enquiry','Lost','Quoted','Enquiry','Lost','Enquiry','Paid','Quoted']}}
+ const ads=['Gulf jobs','Career change','Freshers']
  for(let i=0;i<164;i++){
-  let line=i%5+1,p='91000000'+String(i).padStart(4,'0'),name=clients[i%12]+(i>=12?' '+i:''),t=now-((i*37)%167+1)*3600000,stage=['Enquiry','Quoted','Paid','Draft','Delivered','Quoted','Lost','Enquiry'][i%8]
-  let msgs=['Hi, can you help me update my CV?','Sure! What role are you applying for?','I’m applying for a role in Dubai. How much would it cost?','I can share the CV package details. Do you have an existing CV?','Yes, can we start today?']
-  for(let j=0;j<1+(Math.floor(i/5)*13%5);j++)db.prepare("INSERT INTO messages(line,mid,phone,customer,at,outgoing,body,kind) VALUES(?,?,?,?,?,?,?,'text')").run(line,i+'-'+j,p,name,t+j*(i%17+1)*60000,j%2,msgs[j])
+  let line=i%5+1,prof=profiles[line],p='91000000'+String(i).padStart(4,'0'),name=clients[i%12]+(i>=12?' '+i:''),t=now-((i*37)%167+1)*3600000,stage=prof.stages[Math.floor(i/5)%8]
+  let msgs=['Hi, can you help me update my CV?','Sure! What role are you applying for?','I’m applying for a role in Dubai. How much would it cost?','I can share the CV package details. Do you have an existing CV?','Yes, can we start today?','Great, I have sent the payment link.']
+  let at=t,count=[2,4,2,4,3,2,4,6][Math.floor(i/5)%8]
+  // A few recent enquiries per slower staff member are still waiting for a first reply.
+  if(line>=3&&i%7===3){count=1;at=now-((i%5)+1)*47*60000}
+  for(let j=0;j<count;j++){
+   if(j)at+=(j%2?prof.reply*(0.5+((i*7+j)%10)/10):8+(i+j)%25)*60000
+   const referral=j===0&&i%5!==4?JSON.stringify({source_type:'ad',source_id:ads[i%3],headline:ads[i%3]+' CV offer'}):null
+   db.prepare("INSERT INTO messages(line,mid,phone,customer,at,outgoing,body,kind,referral) VALUES(?,?,?,?,?,?,?,'text',?)").run(line,i+'-'+j,p,name,Math.min(at,now-60000),j%2,msgs[j],referral)
+  }
   if(i%6!==1)db.prepare("INSERT INTO leads(line,phone,customer,service,stage,amount,due,notes,optout,created) VALUES(?,?,?,?,?,?,?,'',0,?)").run(line,p,name,['ATS CV','CV + LinkedIn','Cover letter'][i%3],stage,[999,1499,499][i%3],i%4?'':date(i%3-1),t)
  }
  db.exec("INSERT INTO lead_meta SELECT id,'Meta',CASE id%3 WHEN 0 THEN 'Gulf jobs' WHEN 1 THEN 'Career change' ELSE 'Freshers' END,CASE WHEN stage='Lost' THEN CASE id%3 WHEN 0 THEN 'Budget' ELSE 'Timeline' END ELSE '' END,CASE WHEN id%9=0 THEN 'Online builder' ELSE '' END,CASE WHEN id%8=0 THEN 'Same-day delivery' ELSE '' END,CASE WHEN stage='Quoted' THEN 'Pricing question' ELSE '' END,'{}' FROM leads")

@@ -6,6 +6,8 @@
 .equal{grid-template-columns:repeat(2,minmax(0,1fr))}.stack .split{margin-top:0}details{margin-top:10px}details p{white-space:pre-wrap;padding:12px;background:#f4f8f6}label input,label select,label textarea{width:100%}input[type=checkbox]{width:auto}aside .nav{padding:10px 12px}td{max-width:440px;white-space:normal;overflow-wrap:anywhere;min-width:100px}.scroll table td:first-child{min-width:155px}.scroll table td:last-child{min-width:105px}.card small{overflow-wrap:anywhere}.col small{white-space:nowrap}#error{background:#254844}dialog{max-width:94vw}body:has(dialog[open]){overflow:hidden}
 @media(max-width:700px){.equal{grid-template-columns:1fr}.col small{font-size:9px}.grid .stat{font-size:22px}.scroll{scrollbar-width:thin}.card{border-radius:12px}header{height:auto;padding:12px 14px}.filters select{min-width:96px}.grid .card{padding:12px}}
 .login-wrap{min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 12% 4%,#d5f0e3,transparent 55%),#f6f8f8}.login-card{width:min(100%,420px);padding:30px;box-shadow:0 18px 54px #103f2b12}.login-card .logo{padding:0 0 24px}.login-card .stack{margin-top:22px}.login-card input{min-height:46px;font-size:16px}.login-card button.primary{min-height:46px}.login-card .link{text-align:left}.login-card [role=alert]{color:#9a302c;font-size:13px}.login-card [role=alert]:empty{display:none}.login-card .helper{margin-top:20px}.login-card .link:focus-visible,.login-card input:focus-visible,.login-card .primary:focus-visible{outline:2px solid #116b56;outline-offset:3px}
+.kpi .stat{font-size:28px}.kpi.bad{border-color:#f0c9a4;background:linear-gradient(#fff,#fff8f0)}.kpi.bad .stat{color:#a3501a}.kpi.good .stat{color:#116b56}.queue{display:grid;gap:8px;margin-top:14px}.qitem{display:grid;grid-template-columns:74px minmax(120px,190px) 1fr;align-items:center;gap:14px;text-align:left;font-weight:400;padding:10px 12px;border-color:#edf0f1}.qitem:hover{border-color:#bfe3d3}.qitem .age{font-weight:650;color:#a3501a;font-variant-numeric:tabular-nums}.qitem .who{display:grid;min-width:0}.qitem .who b,.qitem .msg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qitem .msg{color:#526365}.rank{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:#f0f3f3;font-size:12px;color:#526365}.bar{display:grid;gap:4px;min-width:110px}.bar i{display:block;height:5px;border-radius:3px;background:#16836a;min-width:2px}.bad-text{color:#a3501a;font-weight:650}td{font-variant-numeric:tabular-nums}.more{display:block;margin:14px auto 0}td .row{flex-wrap:nowrap}.score td,.score table td:first-child,.score table td:last-child{white-space:nowrap;min-width:0}.score td{padding:12px 16px}.score td:first-child{padding-left:21px}.scroll table td:last-child{min-width:0}
+@media(max-width:700px){.qitem{grid-template-columns:60px 1fr}.qitem .msg{grid-column:1/-1}}
 </style>
 <body><div id="root"></div><dialog></dialog><div id="error"></div>
 <script>
@@ -76,7 +78,8 @@ async function load(){
  try{D=await api('state?days='+days)}catch(e){if(!D)login();if(e.status!==401)error(e.message);return}
  sessionStorage.keyValue=key;admin=D.actor==='admin';draw()
 }
-function go(n,i=0){tab=n;owner=i;campaign=since=untilDate='';onlyNew=false;stage=search='';draw();window.scrollTo(0,0)}
+let shown=100
+function go(n,i=0){tab=n;owner=i;shown=100;campaign=since=untilDate='';onlyNew=false;stage=search='';draw();window.scrollTo(0,0)}
 function draw(){
  stages.splice(0,stages.length,...D.cfg.stages);while(colors.length<stages.length)colors.push(colors[colors.length%6]); const filter=x=>!owner||x.line==owner
  C=D.chats.filter(filter);L=D.leads.filter(filter);T=D.tasks.filter(filter);R=D.reports.filter(filter)
@@ -86,21 +89,70 @@ function draw(){
 const table=(head,rows)=>rows.length?'<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<div class="empty">No matching records</div>'
 const card=(title,body,action='')=>'<section class="card" style="margin-top:18px"><div class="spread"><h2>'+title+'</h2>'+action+'</div>'+body+'</section>'
 const sum=(a,k)=>a.reduce((n,x)=>n+x[k],0),recent=()=>L.filter(l=>l.created>=D.from),due=()=>L.filter(l=>l.due&&l.due<=today()&&!l.optout&&!l.blocked&&!D.cfg.closed.includes(l.stage))
-function overview(){
- let leads=recent(),unanswered=C.filter(c=>!c.outgoing),stats=[['Conversations',C.length,1,sum(C,'received')+' incoming messages'],['New leads',leads.length,2,leads.filter(l=>l.stage==='Quoted').length+' at quote stage'],['Awaiting reply',unanswered.length,3,'Last message from client'],['Follow-ups due',due().length,4,'Open leads through today']]
- let a=D.activity.filter(x=>!owner||x.line===owner),series=Array.from({length:days},(_,i)=>{let t=D.from+19800000+i*86400000,f=a.filter(x=>x.d===t/86400000);return [new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}),sum(f,'received'),sum(f,'sent')]})
- let max=Math.max(1,...series.flatMap(x=>x.slice(1))),offset=0,segments=stages.map((s,i)=>{let start=offset;offset+=100*leads.filter(l=>l.stage===s).length/(leads.length||1);return colors[i]+' '+start+'% '+offset+'%'})
- return '<div class="grid">'+stats.map(([s,n,i,d],j)=>'<section class="card"><div class="spread"><span class="muted">'+s+'</span><span class="tile" style="background:'+colors[[1,2,3,4][j]]+'32">'+icon(i)+'</span></div><div class="stat">'+n+'</div><small>'+d+'</small></section>').join('')+'</div><div class="split"><section class="card"><div class="spread"><h2>Message activity</h2><small><i class="dot" style="background:#16836a"></i> Incoming &nbsp; <i class="dot" style="background:#96d8bd"></i> Outgoing</small></div><div class="stat">'+(sum(C,'sent')+sum(C,'received'))+' <small style="letter-spacing:0;font-weight:400">messages</small></div><div class="chart">'+series.map(([date,r,s],i)=>'<div class="col" title="'+date+' · '+r+' in, '+s+' out"><i style="height:'+r/max*100+'%;background:#16836a"></i><i style="height:'+s/max*100+'%;background:#96d8bd"></i><small>'+(days===30&&i%5?'':date)+'</small></div>').join('')+'</div></section><section class="card"><div class="spread"><h2>Lead pipeline</h2>'+btn('View leads ↗','go(2,owner)','link')+'</div><div class="ring" style="background:'+(leads.length?'conic-gradient('+segments.join(',')+')':'#eee')+'"><div class="hole"><b style="font-size:26px">'+leads.length+'</b><small>New leads</small></div></div><div class="legend">'+stages.map((s,i)=>'<span><i class="dot" style="background:'+colors[i]+'"></i> '+s+' <b>'+leads.filter(l=>l.stage===s).length+'</b></span>').join('')+'</div></section></div>'+card(admin?'Team activity':'My activity',table(['Staff member','Chats','Incoming','Outgoing','Awaiting reply','Avg reply · shift / actual','New leads',''],D.lines.filter(l=>!owner||l.id===owner).map(l=>{let f=C.filter(c=>c.line===l.id);return ['<div class="row">'+avatar(l.id)+name(l.id)+'</div>',f.length,sum(f,'received'),sum(f,'sent'),pill(f.filter(c=>!c.outgoing).length,true),l.wait==null?'—':l.wait+'m / '+l.actual+'m',leads.filter(x=>x.line===l.id).length,btn('Review →','go(1,'+l.id+')','link')]})),D.role==='admin'?btn(D.lines.filter(l=>l.last&&l.active).length+' / 5 lines with events','go(6)','link'):'')
+// ---- Overview: revenue, speed to lead and who needs a reply right now ----
+const won=()=>D.cfg.closed.filter(s=>!/lost/i.test(s))
+const mins=m=>m==null?'—':m<60?Math.round(m)+'m':m<1440?Math.floor(m/60)+'h '+String(Math.round(m%60)).padStart(2,'0')+'m':Math.floor(m/1440)+'d '+Math.floor(m%1440/60)+'h'
+const median=a=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y),h=s.length>>1;return s.length%2?s[h]:(s[h-1]+s[h])/2}
+function wonAt(l){
+ const w=won(),hits=D.timeline.filter(t=>t.lead===l.id&&w.includes(t.stage)).map(t=>t.at)
+ return hits.length?Math.min(...hits):w.includes(l.stage)?l.created:null
 }
-const toolbar=()=>'<div class="row" style="margin-top:18px"><input placeholder="Search name, phone or latest text" style="flex:1" value="'+esc(search)+'" oninput="search=this.value;results()">'+(tab===2?'<select onchange="stage=this.value;results()"><option value="">All stages</option>'+options(stages,stage)+'</select>':'')+'</div><div id="results">'+list()+'</div>'
+function scorecard(lineIds){
+ const now=Date.now(),w=won(),from=D.from,delay=D.cfg.delay||60
+ return lineIds.map(id=>{
+  const leads=D.leads.filter(l=>l.line===id),fresh=leads.filter(l=>l.created>=from)
+  const sales=leads.filter(l=>{const t=wonAt(l);return t!=null&&t>=from&&w.includes(l.stage)})
+  const firsts=(D.firsts||[]).filter(f=>f.line===id),delays=firsts.filter(f=>f.reply!=null).map(f=>(f.reply-f.first_at)/60000)
+  const ignored=firsts.filter(f=>f.reply==null&&now-f.first_at>delay*60000).length
+  const waiting=D.chats.filter(c=>c.line===id&&!c.outgoing&&!c.blocked)
+  const scores=D.reports.filter(r=>r.line===id&&r.at>=from).map(r=>JSON.parse(r.feedback).score).filter(Number.isFinite)
+  return {id,fresh:fresh.length,newContacts:firsts.length,sales:sales.length,revenue:sum(sales,'amount'),conv:fresh.length?fresh.filter(l=>w.includes(l.stage)).length/fresh.length:null,
+   first:median(delays),fast:delays.length?delays.filter(d=>d<=5).length/delays.length:null,ignored,waiting:waiting.length,overdue:waiting.filter(c=>now-c.at>delay*60000).length,
+   score:scores.length?Math.round(scores.reduce((a,b)=>a+b,0)/scores.length):null}
+ })
+}
+const pct=x=>x==null?'—':Math.round(x*100)+'%'
+function kpi(label,value,note,tone=''){return '<section class="card kpi '+tone+'"><span class="muted">'+label+'</span><div class="stat">'+value+'</div><small>'+note+'</small></section>'}
+function overview(){
+ const ids=D.lines.filter(l=>!owner||l.id===owner).map(l=>l.id),rows=scorecard(ids),now=Date.now(),delay=D.cfg.delay||60
+ const revenue=sum(rows,'revenue'),sales=sum(rows,'sales'),fresh=sum(rows,'fresh')
+ const wonFresh=D.leads.filter(l=>ids.includes(l.line)&&l.created>=D.from&&won().includes(l.stage)).length
+ const allDelays=(D.firsts||[]).filter(f=>ids.includes(f.line)&&f.reply!=null).map(f=>(f.reply-f.first_at)/60000)
+ const waiting=C.filter(c=>!c.outgoing&&!c.blocked&&ids.includes(c.line)).sort((a,b)=>a.at-b.at)
+ const overdue=waiting.filter(c=>now-c.at>delay*60000),ignored=sum(rows,'ignored')
+ const period=days===1?'today':'in the last '+days+' days'
+ const kpis='<div class="grid">'+
+  kpi('Revenue won',money(revenue),sales+' sale'+(sales===1?'':'s')+' '+period+(sales?' · avg '+money(Math.round(revenue/sales)):''))+
+  kpi('Conversion',fresh?Math.round(wonFresh*100/fresh)+'%':'—',wonFresh+' of '+fresh+' new leads won')+
+  kpi('First reply to new leads',mins(median(allDelays)),allDelays.length?pct(allDelays.filter(d=>d<=5).length/allDelays.length)+' answered within 5 min':'No new contacts yet',median(allDelays)>delay?'bad':'')+
+  kpi('Waiting for a reply',overdue.length,overdue.length?'Longest wait '+mins((now-overdue[0].at)/60000)+(ignored?' · '+ignored+' new leads never answered':''):waiting.length?waiting.length+' recent, none overdue':'Nobody is waiting',overdue.length?'bad':'good')+'</div>'
+ const queue=card('Needs a reply now',overdue.length?'<div class="queue">'+overdue.slice(0,6).map(c=>'<button type="button" class="qitem" onclick="chat('+c.line+',\''+c.phone+'\')"><span class="age">'+mins((now-c.at)/60000)+'</span><span class="who"><b>'+esc(c.customer||'+'+c.phone)+'</b><small>'+name(c.line)+(c.campaign?' · Meta ad':'')+'</small></span><span class="msg">'+esc((c.body||c.kind||'').slice(0,90))+'</span></button>').join('')+'</div>'+(overdue.length>6?'<p class="muted" style="margin-top:10px">+'+(overdue.length-6)+' more waiting · '+btn('See follow-ups','go(3,owner)','link')+'</p>':''):'<div class="empty">Every customer has had a reply within '+mins(delay)+'.</div>',pill('Over '+mins(delay),!!overdue.length))
+ let leads=recent(),offset=0,segments=stages.map((s,i)=>{let start=offset;offset+=100*leads.filter(l=>l.stage===s).length/(leads.length||1);return colors[i]+' '+start+'% '+offset+'%'})
+ const pipe='<section class="card"><div class="spread"><h2>New lead pipeline</h2>'+btn('View leads ↗','go(2,owner)','link')+'</div><div class="ring" style="background:'+(leads.length?'conic-gradient('+segments.join(',')+')':'#eee')+'"><div class="hole"><b style="font-size:26px">'+leads.length+'</b><small>New leads</small></div></div><div class="legend">'+stages.map((s,i)=>'<span><i class="dot" style="background:'+colors[i]+'"></i> '+esc(s)+' <b>'+leads.filter(l=>l.stage===s).length+'</b></span>').join('')+'</div></section>'
+ const ranked=[...rows].sort((a,b)=>b.revenue-a.revenue||b.sales-a.sales),top=Math.max(1,...rows.map(r=>r.revenue))
+ const cell=(v,bad)=>bad?'<span class="bad-text">'+v+'</span>':v
+ const board=card(ids.length>1?'Staff scorecard · ranked by revenue':'My scorecard',table(['Staff','Revenue','Sales','Conversion','New leads','First reply','Never answered','Waiting now','AI quality'],ranked.map((r,i)=>[
+  '<div class="row">'+(ids.length>1?'<span class="rank">'+(i+1)+'</span>':'')+avatar(r.id)+btn(name(r.id),'go(1,'+r.id+')','link')+'</div>',
+  '<div class="bar"><b>'+money(r.revenue)+'</b><i style="width:'+Math.round(r.revenue/top*100)+'%"></i></div>',r.sales,pct(r.conv),r.fresh,
+  cell(mins(r.first),r.first!=null&&r.first>delay)+(r.fast==null?'':'<br><small>'+pct(r.fast)+' in ≤ 5 min</small>'),cell(r.ignored,r.ignored>0),cell(r.overdue+(r.waiting>r.overdue?' <small>/ '+r.waiting+'</small>':''),r.overdue>0),
+  r.score==null?'—':cell(r.score,r.score<(D.cfg.threshold||70))])).replace('class="scroll"','class="scroll score"'),
+  '<small>First reply = time from a new customer\'s first message to staff\'s first reply. Waiting now = overdue / all whose last message is from the customer. Click a name to open their chats.</small>')
+ let a=D.activity.filter(x=>ids.includes(x.line)),series=Array.from({length:days},(_,i)=>{let t=D.from+19800000+i*86400000,f=a.filter(x=>x.d===t/86400000);return [new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}),sum(f,'received'),sum(f,'sent')]})
+ let max=Math.max(1,...series.flatMap(x=>x.slice(1)))
+ const chart=card('Message activity','<div class="chart">'+series.map(([date,r,s],i)=>'<div class="col" title="'+date+' · '+r+' in, '+s+' out"><i style="height:'+r/max*100+'%;background:#16836a"></i><i style="height:'+s/max*100+'%;background:#96d8bd"></i><small>'+(days===30&&i%5?'':date)+'</small></div>').join('')+'</div>','<small><i class="dot" style="background:#16836a"></i> From customers &nbsp; <i class="dot" style="background:#96d8bd"></i> From staff</small>')
+ return kpis+'<div class="split">'+queue.replace('style="margin-top:18px"','')+pipe+'</div>'+board+chart
+}
+const toolbar=()=>'<div class="row" style="margin-top:18px"><input placeholder="Search name, phone or latest text" style="flex:1" value="'+esc(search)+'" oninput="search=this.value;shown=100;results()">'+(tab===2?'<select onchange="stage=this.value;results()"><option value="">All stages</option>'+options(stages,stage)+'</select>':'')+'</div><div id="results">'+list()+'</div>'
 function archive(){return '<div class="row" style="margin-top:18px">'+btn(onlyNew?'All conversations':'Unregistered only','onlyNew=!onlyNew;draw()')+btn('Search message history','fullSearch()','link')+'</div>'+toolbar()}
 function leads(){return toolbar()}
 function results(){$('#results').innerHTML=list()}
 const match=x=>[x.customer,x.phone,x.body,x.service,x.notes].join(' ').toLowerCase().includes(search.toLowerCase())
 const chatBtn=c=>btn(esc(c.customer||'+'+c.phone),'chat('+c.line+',\''+c.phone+'\')','link')
 function list(){
- if(tab===1)return card('Recent conversations',table(['Customer','Staff','Latest message','Last activity','CRM'],C.filter(c=>match(c)&&(!onlyNew||!D.leads.some(l=>l.phone===c.phone))).map(c=>[chatBtn(c),name(c.line),esc((c.outgoing?'You · ':'')+(c.body||c.kind).slice(0,56)),fmt(c.at),L.some(l=>l.phone===c.phone)?pill('Registered'):btn('Add lead','lead(0,'+C.indexOf(c)+')','link')])))
- return card('All opportunities',table(['Customer','Owner','Service','Stage','Quote','Follow-up',''],L.filter(x=>match(x)&&(!stage||x.stage===stage)).map(l=>[esc(l.customer)+'<br><small>+'+esc(l.phone)+'</small>',name(l.line),esc(l.service),pill(l.stage), '₹'+l.amount,esc(l.due||'—'),btn('Edit','lead('+l.id+')')])))
+ const page=(rows,label)=>rows.length>shown?'<button type="button" class="more" onclick="shown+=100;results()">Show more · '+(rows.length-shown)+' more '+label+'</button>':''
+ if(tab===1){const rows=C.filter(c=>match(c)&&(!onlyNew||!D.leads.some(l=>l.phone===c.phone)));return card('Recent conversations',table(['Customer','Staff','Latest message','Last activity','CRM'],rows.slice(0,shown).map(c=>[chatBtn(c),name(c.line),esc((c.outgoing?'You · ':'')+(c.body||c.kind).slice(0,56)),fmt(c.at),L.some(l=>l.phone===c.phone)?pill('Registered'):btn('Add lead','lead(0,'+C.indexOf(c)+')','link')]))+page(rows,'conversations'),pill(rows.length+' total'))}
+ const rows=L.filter(x=>match(x)&&(!stage||x.stage===stage))
+ return card('All opportunities',table(['Customer','Owner','Service','Stage','Quote','Follow-up',''],rows.slice(0,shown).map(l=>[esc(l.customer)+'<br><small>+'+esc(l.phone)+'</small>',name(l.line),esc(l.service),pill(l.stage),money(l.amount),esc(l.due||'—'),btn('Edit','lead('+l.id+')')]))+page(rows,'leads'),pill(rows.length+' total'))
 }
 function tasks(){return card('Assignments',table(['Task','Owner','Due','Status','Response'],T.map(t=>[esc(t.title),name(t.line),esc(t.due),t.done?pill('Complete'):pill(t.due<today()?'Overdue':'Open',true),t.done?esc(t.answer):btn('Complete','complete('+t.id+')')])),admin?btn('＋ Assign','task()','primary'):'')}
 function coaching(){return '<div class="stack">'+(!D.ai?'<p class="muted">Nightly Gemini analysis is off. Configure the model and API key before the pilot.</p>':'')+(R.map(r=>{let a=JSON.parse(r.feedback);return '<section class="card stack"><div class="spread"><b>'+name(r.line)+' · '+fmt(r.at)+'</b>'+pill(a.score==null?'No score':a.score+' / 100')+'</div>'+breakdown(a)+'<p>'+esc(a.feedback)+'</p><p><b>Practice</b> · '+esc(a.exercise)+'</p>'+(r.correction?'<p>Manager review · '+esc(r.correction)+'</p>':'')+'<div class="row">'+btn('Review evidence','chat('+r.line+',\''+r.phone+'\','+r.id+')')+(admin?btn('Assign exercise','task('+r.line+',null,'+r.id+')')+btn('Correct','correct('+r.id+')'):'')+'</div></section>'}).join('')||'<p>No assessments yet.</p>')+'</div>'}
