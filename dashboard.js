@@ -49,12 +49,13 @@ function invitePin(){
  form('Create staff PIN','invitePin',field('Name','name','','text','required')+field('Username','username','','text','required minlength="3" maxlength="40" autocomplete="off"')+select('Role','role',['staff','manager'])+assign(1)+field('Expires after days','duration',90,'number','min="1" max="365" required')+
  '<small>Staff can view only their assigned line. Managers can view all five lines. Choose what the account can edit.</small>'+rights(true))
 }
-function ownerPin(){form('Set up owner PIN','ownerPin','<p>Use <b>owner</b> as your username. Keep the workspace key stored separately so you can recover access.</p>')}
+function ownerPin(){form('Set up owner PIN','ownerPin','<p>You will sign in with this PIN only. Keep the workspace key stored separately so you can recover access.</p>'+field('Choose a PIN (4–6 digits, leave blank to generate one)','pin','','password','inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="new-password"'))}
 function showPin(result){
  pop('Copy sign-in details','<div class="stack"><p>This PIN is shown only once. Share it privately with the assigned person.</p><div><small>Username</small><br><code>'+esc(result.username)+'</code></div><div><small>PIN</small><br><code>'+esc(result.pin)+'</code></div></div>')
 }
 function resetPin(id){
- form('Reset PIN','resetPin','<p>This ends existing sessions for this account and replaces its PIN. The username stays the same.</p>',id)
+ const isOwner=D.extra.users.some(u=>u.id===id&&u.username==='owner')
+ form('Reset PIN','resetPin','<p>This ends existing sessions for this account and replaces its PIN.'+(isOwner?'':' The username stays the same.')+'</p>'+(isOwner?field('Choose a PIN (4–6 digits, leave blank to generate one)','pin','','password','inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="new-password"'):''),id)
 }
 function invite(){
  form('Create access key','invite',field('Name','name')+select('Role','role',['staff','manager','integration'])+assign(1)+field('Expires after days','duration',30,'number')+

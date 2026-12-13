@@ -292,6 +292,28 @@ test('owner can bootstrap, rotate and revoke PIN access without changing keys',a
  const rows=(await (await call('api/state')).json()).extra.users
  assert(rows.every(x=>!('verifier' in x)&&!('pin' in x)&&!('digest' in x)))
 })
+test('owner signs in with a PIN only, may choose 4-6 digits, and short PINs are capped per day',async()=>{
+ const {e,call,sign,invite}=pinSetup()
+ assert.equal((await call('api/save',{action:'ownerPin',pin:'123'})).status,400)
+ const p=await (await call('api/save',{action:'ownerPin',pin:'4821'})).json()
+ assert.deepEqual(p,{username:'owner',pin:'4821'})
+ assert.equal((await sign({pin:'4821'})).status,200)
+ assert.equal((await sign({pin:'48210000'})).status,400)
+ const id=e.db.prepare("SELECT person FROM pin_accounts WHERE username='owner'").get().person
+ const generated=await (await call('api/save',{action:'resetPin',id})).json()
+ assert.match(generated.pin,/^\d{6}$/)
+ assert.equal((await sign({pin:'4821'})).status,401)
+ assert.equal((await sign({pin:generated.pin})).status,200)
+ const staff=await invite()
+ assert.equal((await call('api/save',{action:'resetPin',id:e.db.prepare("SELECT person FROM pin_accounts WHERE username='employee'").get().person,pin:'1234'})).status,400)
+ assert.match(staff.pin,/^\d{8}$/)
+ const wrong=generated.pin==='000000'?'111111':'000000'
+ for(let round=0;round<4;round++){
+  for(let i=0;i<5;i++)assert.equal((await sign({pin:wrong},'192.0.2.'+(round*5+i))).status,401)
+  e.db.exec("UPDATE limits SET expires=0 WHERE expires<"+(Date.now()+20*60*1000))
+ }
+ assert.equal((await sign({pin:generated.pin},'192.0.2.99')).status,429)
+})
 test('PIN guesses are throttled across IPs, including for unknown usernames',async()=>{
  const {e,sign,invite,browser}=pinSetup(),login=await invite()
  const wrong={...login,pin:login.pin==='11111111'?'22222222':'11111111'}

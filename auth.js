@@ -2,6 +2,7 @@ import {bytes,check,day,hash,hex,permissions} from './core.js'
 
 const sessionAge=8*3600
 const lockMs=15*60*1000
+const dayMs=24*3600*1000
 const usernameOf=value=>typeof value==='string'?value.trim().toLowerCase():''
 const usernameOK=/^[a-z0-9][a-z0-9._-]{2,39}$/
 const info=async e=>{
@@ -11,11 +12,13 @@ const info=async e=>{
 const signatureData=(username,salt,pin)=>bytes(JSON.stringify(['neatcv-pin-v1',username,salt,pin]))
 const fromHex=s=>Uint8Array.from(s.match(/../g),n=>parseInt(n,16))
 const randomToken=()=>hex(crypto.getRandomValues(new Uint8Array(32)))
-function newPin(){
- const candidate=new Uint32Array(1)
- do{crypto.getRandomValues(candidate)}while(candidate[0]>=4200000000)
- return String(candidate[0]%100000000).padStart(8,'0')
+function newPin(digits=8){
+ const size=10**digits,ceiling=Math.floor(4294967296/size)*size,candidate=new Uint32Array(1)
+ do{crypto.getRandomValues(candidate)}while(candidate[0]>=ceiling)
+ return String(candidate[0]%size).padStart(digits,'0')
 }
+// The owner signs in with a PIN only (4-6 digits); staff accounts keep 8-digit PINs.
+const ownerPinOK=/^\d{4,6}$/
 function origin(req){
  const url=new URL(req.url)
  check(url.protocol==='https:'||url.hostname==='127.0.0.1','HTTPS is required',403)
@@ -29,11 +32,11 @@ function cookieToken(req){
  return /^[a-f0-9]{64}$/.test(token||'')?token:null
 }
 
-async function limit(db,scope,value,max,now){
+async function limit(db,scope,value,max,now,window=lockMs){
  const bucket=await hash('pin:'+scope+':'+value)
  const r=await db.one(`INSERT INTO limits VALUES(?,1,?)
  ON CONFLICT(bucket) DO UPDATE SET n=CASE WHEN expires<=? THEN 1 ELSE min(n+1,?) END,
- expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING n,expires`,bucket,now+lockMs,now,max+1,now)
+ expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING n,expires`,bucket,now+window,now,max+1,now)
  if(r.n>max)throw Response.json({error:'Too many sign-in attempts. Try again in a few minutes.'},{status:429,headers:{'Retry-After':String(Math.ceil((r.expires-now)/1000))}})
 }
 async function readSignIn(req){
@@ -66,9 +69,11 @@ export async function sessionRoute(req,e,db,path){
  check(/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''),'JSON required',415)
  await limit(db,'ip',req.headers.get('cf-connecting-ip')||'local',30,now)
  const body=await readSignIn(req)
- const username=usernameOf(body?.username),pin=body?.pin
- check(usernameOK.test(username)&&typeof pin==='string'&&/^\d{8}$/.test(pin),'Enter your username and 8-digit PIN')
+ const username=body?.username==null||body.username===''?'owner':usernameOf(body.username),pin=body?.pin
+ check(usernameOK.test(username)&&typeof pin==='string'&&(username==='owner'?ownerPinOK:/^\d{8}$/).test(pin),username==='owner'?'Enter your 4–6 digit PIN':'Enter your username and 8-digit PIN')
  await limit(db,'user',username,5,now)
+ // Short PINs: also cap guesses per day so a 4-digit PIN cannot be brute-forced in days.
+ await limit(db,'userday',username,20,now,dayMs)
  const key=await info(e)
  const row=await db.one(`SELECT p.id,a.salt,a.verifier,p.expires FROM pin_accounts a JOIN people p ON p.id=a.person
  WHERE a.username=? AND p.revoked=0 AND p.expires>?`,username,now)
@@ -79,7 +84,7 @@ export async function sessionRoute(req,e,db,path){
  await e.DB.batch([
   ...(old?[db.q('DELETE FROM browser_sessions WHERE digest=?',await hash(old))]:[]),
   db.q('INSERT INTO browser_sessions VALUES(?,?,?,?)',await hash(token),row.id,row.salt,expiry),
-  db.q('DELETE FROM limits WHERE bucket=?',await hash('pin:user:'+username)),
+  db.q('DELETE FROM limits WHERE bucket IN(?,?)',await hash('pin:user:'+username),await hash('pin:userday:'+username)),
   db.q("INSERT INTO audit VALUES(?,?,'PIN sign-in','')",now,'user '+row.id)
  ])
  return Response.json({ok:true},{headers:{'Set-Cookie':cookie(req,token,Math.floor((expiry-now)/1000))}})
@@ -107,13 +112,15 @@ export async function managePin(b,db,audit,e){
   check(mode||username!=='owner','That username is reserved')
   check(!await db.one('SELECT 1 FROM pin_accounts WHERE username=?',username),'That username already exists',409)
  }
- const pin=newPin(),salt=randomToken()
+ const isOwner=username==='owner',chosen=typeof b.pin==='string'?b.pin.trim():''
+ check(!chosen||(isOwner&&ownerPinOK.test(chosen)),isOwner?'Choose a PIN of 4–6 digits':'Staff PINs are generated automatically')
+ const pin=chosen||newPin(isOwner?6:8),salt=randomToken()
  const verifier=hex(await crypto.subtle.sign('HMAC',await info(e),signatureData(username,salt,pin)))
  const record=audit(reset?'PIN reset':'PIN account created',username)
  if(reset){
   await e.DB.batch([db.q('UPDATE pin_accounts SET salt=?,verifier=? WHERE person=?',salt,verifier,current.person),
    db.q('DELETE FROM browser_sessions WHERE person=?',current.person),
-   db.q('DELETE FROM limits WHERE bucket=?',await hash('pin:user:'+username)),record])
+   db.q('DELETE FROM limits WHERE bucket IN(?,?)',await hash('pin:user:'+username),await hash('pin:userday:'+username)),record])
  }else{
   const duration=Number(b.duration),name=mode?'Owner':b.name?.trim()
   check(name&&name.length<=100&&(mode||['staff','manager'].includes(role)),'Enter a name and choose a role')

@@ -41,9 +41,9 @@ function login(mode='pin'){
  modal.innerHTML=''
  mediaKeys=[]
  const isPin=mode==='pin'
- root.innerHTML='<div class="login-wrap"><section class="card login-card">'+logo+'<h1>Sales workspace</h1><p class="muted">'+(isPin?'Sign in with the username and PIN your workspace owner gave you.':'Use your workspace key for setup or recovery.')+'</p>'+
+ root.innerHTML='<div class="login-wrap"><section class="card login-card">'+logo+'<h1>Sales workspace</h1><p class="muted">'+(isPin?'Enter your PIN to sign in.':'Use your workspace key for setup or recovery.')+'</p>'+
  '<form class="stack" data-mode="'+mode+'" onsubmit="signIn(event,this.dataset.mode)">'+(isPin?
- '<label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label><label>PIN<input type="password" inputmode="numeric" autocomplete="current-password" name="pin" minlength="8" maxlength="8" pattern="[0-9]{8}" required></label>':
+ '<label>PIN<input type="password" inputmode="numeric" autocomplete="current-password" name="pin" minlength="4" maxlength="6" pattern="[0-9]{4,6}" title="4–6 digits" autofocus required></label>':
  '<label>Workspace key<input type="password" name="access" autocomplete="current-password" required></label>')+
  '<p role="alert"></p><button class="primary">Sign in</button></form><div class="helper">'+btn(isPin?'Use a workspace key instead':'Back to PIN sign-in',isPin?"login('key')":"login()",'link')+(demo?'<br>'+btn('Explore the sample dashboard','openDemo()','link'):'')+'</div></section></div>'
 }
@@ -53,7 +53,7 @@ async function signIn(event,mode){
  button.disabled=true;alert.textContent=''
  try{
   let candidate=''
-  if(mode==='pin')await request('auth/pin',{username:form.elements.username.value,pin:form.elements.pin.value})
+  if(mode==='pin')await request('auth/pin',{pin:form.elements.pin.value})
   else candidate=form.elements.access.value.trim()
   D=await request('state?days='+days,undefined,candidate)
   clearKey()
