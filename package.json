@@ -1,0 +1,1 @@
+{"type":"module","private":true,"scripts":{"start":"node local.js","demo":"node local.js --demo","test":"node --test test.js","build":"node build.js"}}
