@@ -16,25 +16,27 @@ export const valid=p=>/^[1-9]\d{9,14}$/.test(p)
 export const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
 export const bytes=s=>new TextEncoder().encode(s)
 export const hash=async s=>hex(await crypto.subtle.digest('SHA-256',bytes(s)))
-export const adminActions=['line','pause','settings','invite','revoke','retry','config']
+export const adminActions=['line','pause','settings','invite','revoke','invitePin','resetPin','ownerPin','retry','config']
 export const permissions=['lead','task','correct','complete','feedback','export']
-export async function identify(req,e,db){
+export async function identify(req,e,db,session){
  const key=(req.headers.get('authorization')||'').match(/^Bearer (.{24,})$/)?.[1]
- check(key,'Sign in with a valid workspace key',401)
- const now=Date.now(),digest=await hash(key)
+ check(key||session,'Sign in to your workspace',401)
+ const now=Date.now()
  const ip=req.headers.get('cf-connecting-ip')||'local'
  const bucket=await hash(ip+':'+Math.floor(now/60000))
  const limit=await db.one('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET n=n+1 RETURNING n',bucket,now+60000)
  check(limit.n<=240,'Too many requests',429)
+ if(session&&!key)return {...session,actor:session.role==='staff'?session.line:'admin',permissions:JSON.parse(session.permissions)}
  if(key===e.ADMIN_KEY)return {role:'admin',name:'Owner',actor:'admin',permissions}
  for(let i=1;i<=5;i++)if(key===e['STAFF_'+i])return {role:'staff',actor:i,name:'line '+i,permissions:['lead','complete']}
- const a=await db.one('SELECT * FROM people WHERE digest=? AND revoked=0 AND expires>?',digest,now)
+ const a=await db.one('SELECT * FROM people WHERE digest=? AND revoked=0 AND expires>?',await hash(key),now)
  check(a,'Invalid or expired key',401)
  return {...a,actor:a.role==='staff'?a.line:'admin',permissions:JSON.parse(a.permissions)}
 }
 export async function accounts(b,db,audit,e){
  if(b.action==='revoke'){
-  await e.DB.batch([db.q('UPDATE people SET revoked=1 WHERE id=?',+b.id),audit('revoke',b.id)])
+  check(!await db.one("SELECT 1 FROM pin_accounts WHERE username='owner' AND person=?",+b.id),'Reset the owner PIN instead',409)
+  await e.DB.batch([db.q('UPDATE people SET revoked=1 WHERE id=?',+b.id),db.q('DELETE FROM browser_sessions WHERE person=?',+b.id),audit('revoke',b.id)])
   return Response.json({ok:true})
  }
  const secret=crypto.randomUUID()+crypto.randomUUID(),n=Number(b.duration)
@@ -46,7 +48,7 @@ export async function accounts(b,db,audit,e){
 }
 export async function operations(db){
  return {
-  users:await db.all('SELECT id,name,role,line,permissions,expires,revoked FROM people ORDER BY id DESC'),
+  users:await db.all('SELECT p.id,p.name,p.role,p.line,p.permissions,p.expires,p.revoked,a.username FROM people p LEFT JOIN pin_accounts a ON a.person=p.id ORDER BY p.id DESC'),
   events:await db.all('SELECT * FROM audit ORDER BY rowid DESC LIMIT 80'),
   versions:await db.all('SELECT * FROM policies ORDER BY id DESC LIMIT 20'),
   reviews:await db.all('SELECT * FROM reviews ORDER BY id DESC LIMIT 40'),

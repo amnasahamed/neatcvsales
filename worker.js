@@ -1,6 +1,7 @@
 import {subscribe} from './subscription.js'
 import page from './page.js'
 import {day,ctx,phone,valid,hash,check,config,identify,permissions,adminActions,accounts,operations,deliver,external,month} from './core.js'
+import {sessionRoute,pinUser,managePin} from './auth.js'
 import {receive,drain} from './ingestion.js'
 export {phone}
 export function normalize(data,line){
@@ -48,7 +49,10 @@ async function api(req,e,context){
  let u=new URL(req.url),path=u.pathname,{all,one,run,q}=ctx(e)
  if(path==='/')return new Response(page,{headers:{'Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'self'; media-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}})
  if(path.startsWith('/hooks/')&&req.method==='POST')return receive(req,e,Number(path.split('/')[2]),context,normalize,media)
- const db=ctx(e),user=await identify(req,e,db),actor=user.actor
+ const db=ctx(e)
+ if(path==='/api/auth/pin'||path==='/api/auth/logout')return sessionRoute(req,e,db,path)
+ const session=req.headers.has('authorization')?null:await pinUser(req,db)
+ const user=await identify(req,e,db,session),actor=user.actor
  const privileged=user.role==='admin'
  const cfg=await config(db)
  const admin=actor==='admin',scope=admin?'1':'line='+actor,now=Date.now()
@@ -93,7 +97,7 @@ async function api(req,e,context){
   const blocked=await all('SELECT DISTINCT phone FROM leads WHERE optout=1')
   const stop=new Set(blocked.map(x=>x.phone))
   for(const item of [...chats,...leads])item.blocked=stop.has(item.phone)
-  return Response.json({actor,role:user.role,rights:user.permissions,extra,cfg:privileged?cfg:{stages:cfg.stages,closed:cfg.closed,fields:cfg.fields,mode:cfg.mode,delay:cfg.delay,threshold:cfg.threshold,business:cfg.business},timeline,demo:!!e.DEMO,lines,chats,activity,from,leads,tasks,reports:await all('SELECT * FROM reports WHERE '+scope+' ORDER BY at DESC LIMIT 300'),settings:admin?settings:null,ai:!!e.GEMINI_KEY&&!!e.MODEL})
+  return Response.json({actor,name:user.name,role:user.role,rights:user.permissions,extra,cfg:privileged?cfg:{stages:cfg.stages,closed:cfg.closed,fields:cfg.fields,mode:cfg.mode,delay:cfg.delay,threshold:cfg.threshold,business:cfg.business},timeline,demo:!!e.DEMO,lines,chats,activity,from,leads,tasks,reports:await all('SELECT * FROM reports WHERE '+scope+' ORDER BY at DESC LIMIT 300'),settings:admin?settings:null,ai:!!e.GEMINI_KEY&&!!e.MODEL})
  }
  if(path==='/api/chat'){
   const id=+u.searchParams.get('line'),p=u.searchParams.get('phone')
@@ -115,6 +119,7 @@ async function api(req,e,context){
   check(privileged,'Owner only',403)
   return subscribe(e,db,id,b.secret,audit)
  }
+ if(['invitePin','ownerPin','resetPin'].includes(action))return managePin(b,db,audit,e)
  if(action==='invite'||action==='revoke')return accounts(b,db,audit,e)
  if(action==='config'){
   const x=b.cfg
@@ -257,6 +262,7 @@ const tenantWorker={
   const db=ctx(e),cfg=await config(db)
   for(const table of ['inbox','delivery','outbox','reviews','usage','requests'])await run('DELETE FROM '+table+' WHERE at<?',cut)
   await run('DELETE FROM changed WHERE stamp<?',cut)
+  await run('DELETE FROM browser_sessions WHERE expires<=?',Date.now())
   await run('DELETE FROM limits WHERE expires<?',Date.now())
   await drain(e,db,normalize)
   await deliver(e,db)

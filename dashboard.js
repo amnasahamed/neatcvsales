@@ -35,17 +35,32 @@ function recover(){
  return card('Recovery queue',table(['Priority','Customer','Reason','Last contact','Suggested date','Owner',''],suggestions.sort((a,b)=>a[0]-b[0]).map(([priority,c,s,date])=>[pill(priority?'Review':'High',!priority),chatBtn(c),esc(s),fmt(c.at),esc(date),name(c.line),admin&&s!=='Review multiple opportunities'?btn('Assign','task('+c.line+',\''+c.phone+'\')'):'Review chat'])),pill(suggestions.length+' opportunities'))+card('Due or overdue · all open leads',table(['Customer','Owner','Due','Stage',''],due().map(l=>[esc(l.customer),name(l.line),esc(l.due),pill(l.stage),btn('Update','lead('+l.id+')')])))
 }
 function team(){
- const x=D.extra
- return card('Workspace access',table(['Name','Role','Permissions','Expires','Access'],x.users.map(u=>[esc(u.name),esc(u.role),esc(JSON.parse(u.permissions).join(', ')),fmt(u.expires),u.revoked||u.expires<Date.now()?pill('Inactive'):btn('Revoke','revoke('+u.id+')')])),btn('Create access key','invite()','primary'))+
+ const x=D.extra,ownerPin=x.users.find(u=>u.username==='owner')
+ const interactive=key!=='preview'
+ const create='<div class="row">'+(interactive?btn('Create staff PIN','invitePin()','primary'):'')+btn('Create access key','invite()')+'</div>'
+ const explanation=D.demo?'<p class="muted">For a real login test, use the local server. This demo has no private data.</p>':'<p class="muted">Give each staff member their own username and PIN. Their account only opens their assigned WhatsApp line. Rotate a lost PIN or revoke access when someone leaves.</p>'
+ return card('Workspace access',explanation+'<div class="row" style="margin-top:12px">'+(interactive?(ownerPin?btn('Reset owner PIN','resetPin('+ownerPin.id+')','link'):btn('Set up owner PIN','ownerPin()','link')):'')+'</div>'+
+  table(['Name','Role','Sign-in','Line','Expires','Actions'],x.users.map(u=>[esc(u.name),esc(u.role==='admin'?'owner':u.role),u.username?esc(u.username)+' · PIN':'Access key',u.line?name(u.line):'All lines',u.username==='owner'?'No expiry':fmt(u.expires),u.revoked||u.expires<Date.now()?pill('Inactive'):(u.username?btn('Reset PIN','resetPin('+u.id+')'):'')+(u.username==='owner'?'':btn('Revoke','revoke('+u.id+')','link'))])),create)+
  card('Five WhatsApp assignments',table(['Staff','Number','Incoming','Outgoing','Last message event'],D.lines.map(l=>{let c=D.chats.filter(x=>x.line===l.id);return [name(l.id),esc(l.phone||'Unconfigured'),sum(c,'received'),sum(c,'sent'),l.last?fmt(l.last):'—']})),btn('Manage lines','go(6)','link'))+
  card('Recent access and changes',table(['Time','Actor','Action','Detail'],x.events.map(a=>[fmt(a.at),esc(a.actor),esc(a.action),esc(a.detail)])))
 }
+const rights=s=>['lead','complete','task','correct','feedback','export'].map(p=>'<label style="display:block"><input type="checkbox" name="right" value="'+p+'" '+(s&&['lead','complete'].includes(p)?'checked':'')+'> '+p+'</label>').join('')
+function invitePin(){
+ form('Create staff PIN','invitePin',field('Name','name','','text','required')+field('Username','username','','text','required minlength="3" maxlength="40" autocomplete="off"')+select('Role','role',['staff','manager'])+assign(1)+field('Expires after days','duration',90,'number','min="1" max="365" required')+
+ '<small>Staff can view only their assigned line. Managers can view all five lines. Choose what the account can edit.</small>'+rights(true))
+}
+function ownerPin(){form('Set up owner PIN','ownerPin','<p>Use <b>owner</b> as your username. Keep the workspace key stored separately so you can recover access.</p>')}
+function showPin(result){
+ pop('Copy sign-in details','<div class="stack"><p>This PIN is shown only once. Share it privately with the assigned person.</p><div><small>Username</small><br><code>'+esc(result.username)+'</code></div><div><small>PIN</small><br><code>'+esc(result.pin)+'</code></div></div>')
+}
+function resetPin(id){
+ form('Reset PIN','resetPin','<p>This ends existing sessions for this account and replaces its PIN. The username stays the same.</p>',id)
+}
 function invite(){
  form('Create access key','invite',field('Name','name')+select('Role','role',['staff','manager','integration'])+assign(1)+field('Expires after days','duration',30,'number')+
- '<small>Staff can only access their line. Managers can read all lines. Integration keys use the versioned API. Select additional permissions below.</small>'+
- ['lead','complete','task','correct','feedback','export'].map(s=>'<label style="display:block"><input type="checkbox" name="right" value="'+s+'"> '+s+'</label>').join(''))
+ '<small>Staff can only access their line. Managers can read all lines. Integration keys use the versioned API. Select additional permissions below.</small>'+rights(false))
 }
-async function revoke(id){if(confirm('Revoke this access key?')){await api('save',{action:'revoke',id});load()}}
+async function revoke(id){if(confirm('Revoke this account and end its sessions?')){await api('save',{action:'revoke',id});load()}}
 function health(){
  const x=D.extra,total=sum(x.usage,'cost'),pct=100*total/D.cfg.budget
  return summary([['Pending events',x.queued.incoming],['Unsent webhooks',x.queued.outgoing],['Model tokens',sum(x.usage,'tokens')],['Estimated AI cost',D.cfg.perMillion?money(total):'Unset']])+

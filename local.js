@@ -1,6 +1,6 @@
 import './build.js'
 import {DatabaseSync} from 'node:sqlite'
-import {readFileSync,existsSync,writeFileSync} from 'node:fs'
+import {readFileSync,existsSync,writeFileSync,renameSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {pathToFileURL} from 'node:url'
 export function local(file=':memory:'){
@@ -33,10 +33,16 @@ export function seed(db){
 if(import.meta.url===pathToFileURL(process.argv[1]).href){
  const demo=process.argv.includes('--demo'),port=demo?4173:4174
  let e=local(demo?':memory:':'neatcv.sqlite')
- if(demo){seed(e.db);e.DEMO=true;e.ADMIN_KEY='local-preview-only-neatcv';e.STAFF_1='local-preview-only-staff1'}
+ if(demo){seed(e.db);e.DEMO=true;e.ADMIN_KEY='local-preview-only-neatcv';e.STAFF_1='local-preview-only-staff1';e.PIN_PEPPER=crypto.randomUUID()+crypto.randomUUID()}
  else{
   if(!existsSync('.keys.json'))writeFileSync('.keys.json',JSON.stringify(Object.fromEntries(['ADMIN_KEY',...Array.from({length:5},(_,i)=>'STAFF_'+(i+1))].map(k=>[k,crypto.randomUUID()])),null,2),{mode:0o600})
-  Object.assign(e,JSON.parse(readFileSync('.keys.json')))
+  const keys=JSON.parse(readFileSync('.keys.json'))
+  if(!keys.PIN_PEPPER){
+   keys.PIN_PEPPER=crypto.randomUUID()+crypto.randomUUID()
+   writeFileSync('.keys.tmp',JSON.stringify(keys,null,2),{mode:0o600,flag:'wx'})
+   renameSync('.keys.tmp','.keys.json')
+  }
+  Object.assign(e,keys)
  }
  const worker=(await import('./worker.js')).default
  createServer(async(req,res)=>{

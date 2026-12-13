@@ -51,3 +51,9 @@ CREATE TRIGGER IF NOT EXISTS report_new AFTER INSERT ON reports BEGIN
  INSERT INTO outbox(id,kind,resource,at) VALUES(lower(hex(randomblob(16))),'assessment.created',new.id,unixepoch()*1000);
 END;
 CREATE TABLE IF NOT EXISTS subscriptions(line INTEGER PRIMARY KEY,provider TEXT,at INTEGER);
+
+-- Additive browser authentication schema. Legacy people and bearer keys are unchanged.
+CREATE TABLE IF NOT EXISTS pin_accounts(username TEXT PRIMARY KEY, salt TEXT NOT NULL, verifier TEXT NOT NULL, person INTEGER NOT NULL UNIQUE REFERENCES people(id));
+CREATE TABLE IF NOT EXISTS browser_sessions(digest TEXT PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id), version TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS browser_sessions_expiry ON browser_sessions(expires);
+CREATE INDEX IF NOT EXISTS browser_sessions_person ON browser_sessions(person);

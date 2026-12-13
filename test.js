@@ -234,3 +234,76 @@ test('real UI against local Worker opens history, saves an enquiry and updates t
  await vm.runInContext('api("save",{action:"lead",customer:"New lead",phone:"9876543210",line:2,stage:"Enquiry",amount:100,notes:"",service:"CV",due:""}).then(load)',context)
  assert.equal(vm.runInContext('D.leads[0].customer',context),'New lead')
 })
+
+function pinSetup(){
+ const {e,call,staff}=setup()
+ e.PIN_PEPPER=crypto.randomUUID()+crypto.randomUUID()
+ const sign=(body,ip='192.0.2.1',origin='https://local',cookie='')=>worker.fetch(new Request('https://local/api/auth/pin',{
+  method:'POST',headers:{origin,cookie,'content-type':'application/json','cf-connecting-ip':ip},body:JSON.stringify(body)
+ }),e)
+ const browser=(path,cookie,body,origin='https://local')=>worker.fetch(new Request('https://local/'+path,{
+  method:body?'POST':'GET',headers:{cookie,origin,'content-type':'application/json'},body:body?JSON.stringify(body):undefined
+ }),e)
+ const invite=async(username='employee',line=2)=> (await call('api/save',{action:'invitePin',name:'Test Person',username,role:'staff',line,duration:30,permissions:'lead,complete'})).json()
+ return {e,call,staff,sign,browser,invite}
+}
+const sessionCookie=r=>r.headers.get('set-cookie').split(';')[0]
+test('PIN sign-in keeps staff scoped, protects browser writes and signs out server-side',async()=>{
+ const {e,call,staff,sign,browser,invite}=pinSetup();seed(e.db)
+ const login=await invite()
+ assert.match(login.pin,/^\d{8}$/)
+ assert.equal(e.db.prepare('SELECT digest FROM people WHERE id=1').get().digest,null)
+ assert.notEqual(e.db.prepare('SELECT verifier FROM pin_accounts').get().verifier,login.pin)
+ assert.equal((await sign(login,'192.0.2.1','https://other.test')).status,403)
+ assert.equal((await call('api/save',{action:'invitePin'},staff)).status,403)
+ const r=await sign(login);assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true})
+ assert.match(r.headers.get('set-cookie'),/^__Host-neatcv_session=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=28800; Secure$/)
+ assert.equal(r.headers.get('cache-control'),'no-store')
+ const cookie=sessionCookie(r)
+ const state=await (await browser('api/state',cookie)).json()
+ assert.equal(state.name,'Test Person');assert.deepEqual(state.lines.map(l=>l.id),[2]);assert(!state.extra)
+ assert.equal((await browser('api/chat?line=3&phone=0',cookie)).status,403)
+ assert.equal((await browser('v1/leads',cookie)).status,401)
+ assert.equal((await browser('api/save',cookie,{action:'invitePin'})).status,403)
+ assert.equal((await browser('api/save',cookie,{action:'complete',id:2,answer:'yes'},'https://other.test')).status,403)
+ assert.equal((await browser('api/save',cookie,{action:'complete',id:2,answer:'yes'})).status,200)
+ const out=await browser('api/auth/logout',cookie,{})
+ assert.match(out.headers.get('set-cookie'),/Max-Age=0/)
+ assert.equal((await browser('api/state',cookie)).status,401)
+})
+test('owner can bootstrap, rotate and revoke PIN access without changing keys',async()=>{
+ const {e,call,sign,browser,invite}=pinSetup()
+ const p=await (await call('api/save',{action:'ownerPin'})).json()
+ assert.equal(p.username,'owner')
+ const owner=sessionCookie(await sign(p))
+ assert.equal((await (await browser('api/state',owner)).json()).role,'admin')
+ const employee=await invite('My.Team')
+ assert.equal(employee.username,'my.team')
+ const first=sessionCookie(await sign(employee))
+ const id=e.db.prepare("SELECT person FROM pin_accounts WHERE username='my.team'").get().person
+ const changed=await (await browser('api/save',owner,{action:'resetPin',id})).json()
+ assert.match(changed.pin,/^\d{8}$/)
+ assert.equal((await browser('api/state',first)).status,401)
+ const second=sessionCookie(await sign(changed))
+ assert.equal((await call('api/save',{action:'revoke',id})).status,200)
+ assert.equal((await browser('api/state',second)).status,401)
+ assert.equal((await sign(changed)).status,401)
+ assert.equal((await call('api/state')).status,200)
+ const rows=(await (await call('api/state')).json()).extra.users
+ assert(rows.every(x=>!('verifier' in x)&&!('pin' in x)&&!('digest' in x)))
+})
+test('PIN guesses are throttled across IPs, including for unknown usernames',async()=>{
+ const {e,sign,invite,browser}=pinSetup(),login=await invite()
+ const wrong={...login,pin:login.pin==='11111111'?'22222222':'11111111'}
+ for(let i=0;i<5;i++)assert.equal((await sign(wrong,'192.0.2.'+i)).status,401)
+ const limited=await sign(login,'192.0.2.10')
+ assert.equal(limited.status,429)
+ assert(Number(limited.headers.get('retry-after'))>0)
+ assert.equal((await sign({...wrong,username:'nonexistent'})).status,401)
+ e.db.exec('UPDATE limits SET expires=0')
+ const accepted=await sign(login)
+ assert.equal(accepted.status,200)
+ const cookie=sessionCookie(accepted)
+ e.db.exec('UPDATE browser_sessions SET expires=0')
+ assert.equal((await browser('api/state',cookie)).status,401)
+})

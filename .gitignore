@@ -12,3 +12,5 @@ node_modules/
 *.docx
 .wrangler/
 .cloudflare/
+
+.keys.tmp
