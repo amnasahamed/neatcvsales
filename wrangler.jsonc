@@ -1,0 +1,16 @@
+{
+  // Deploys worker.js as a Worker (not static assets). The UI is served from page.js.
+  // Name must match the Worker connected to Git builds in the Cloudflare dashboard.
+  "name": "neatcvsales",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "neatcv-monitor", "database_id": "3296931a-55e5-4997-aa86-a676e7c78b05" }
+  ],
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "neatcv-private" }
+  ],
+  "triggers": { "crons": ["*/10 * * * *"] },
+  // Keep secrets (ADMIN_KEY, PIN_PEPPER, GUPSHUP_*) set in the dashboard when deploying.
+  "keep_vars": true
+}
