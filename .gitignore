@@ -1,0 +1,14 @@
+.keys.json
+*.sqlite*
+.dev.vars*
+node_modules/
+*.zip
+
+*.enc
+
+.env
+.env.*
+.DS_Store
+*.docx
+.wrangler/
+.cloudflare/
