@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {local,seed} from './local.js'
@@ -313,6 +314,21 @@ test('owner signs in with a PIN only, may choose 4-6 digits, and short PINs are 
   e.db.exec("UPDATE limits SET expires=0 WHERE expires<"+(Date.now()+20*60*1000))
  }
  assert.equal((await sign({pin:generated.pin},'192.0.2.99')).status,429)
+})
+test('a one-time setup PIN creates the owner account once and is then removed',async()=>{
+ const {e,sign}=pinSetup()
+ const digest=createHash('sha256').update('s1:5813').digest('hex')
+ e.db.prepare("INSERT INTO pin_setup VALUES('owner','s1',?)").run(digest)
+ assert.equal((await sign({pin:'1111'})).status,401)
+ const r=await sign({pin:'5813'})
+ assert.equal(r.status,200)
+ assert.equal(e.db.prepare('SELECT count(*) n FROM pin_setup').get().n,0)
+ const row=e.db.prepare("SELECT p.role,a.verifier FROM pin_accounts a JOIN people p ON p.id=a.person WHERE a.username='owner'").get()
+ assert.equal(row.role,'admin');assert.notEqual(row.verifier,digest)
+ assert.equal((await sign({pin:'5813'})).status,200)
+ e.db.prepare("INSERT INTO pin_setup VALUES('owner','s2',?)").run(createHash('sha256').update('s2:9999').digest('hex'))
+ assert.equal((await sign({pin:'9999'})).status,401)
+ assert.equal(e.db.prepare('SELECT count(*) n FROM pin_setup').get().n,0)
 })
 test('PIN guesses are throttled across IPs, including for unknown usernames',async()=>{
  const {e,sign,invite,browser}=pinSetup(),login=await invite()
