@@ -7,6 +7,23 @@ export const defaults={
 export const day=86400000
 export const config=async db=>({...defaults,...JSON.parse((await db.one('SELECT data FROM config')).data)})
 export function check(ok,msg='Invalid input',status=400){if(!ok)throw Response.json({error:msg},{status})}
+// Bounded input helpers: every free-text field has a hard length cap and a type check.
+export function text(v,max,label='Text',required=false){
+ if(v==null)v=''
+ check(typeof v==='string'||typeof v==='number',label+' is invalid')
+ v=String(v).trim()
+ check(v.length<=max,label+' is too long (max '+max+' characters)')
+ check(!required||v,label+' is required')
+ return v
+}
+export const isDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s+'T00:00:00Z'))
+export const maxAmount=10000000
+export async function readJson(req,max=65536){
+ check(+(req.headers.get('content-length')||0)<=max,'Request is too large',413)
+ const raw=await req.text()
+ check(raw.length<=max,'Request is too large',413)
+ try{return {raw,body:JSON.parse(raw)}}catch{check(false,'Request body must be JSON')}
+}
 export const ctx=e=>{
  const q=(sql,...args)=>e.DB.prepare(sql).bind(...args)
  return {q,all:async(...a)=>(await q(...a).all()).results,one:(...a)=>q(...a).first(),run:(...a)=>q(...a).run()}
@@ -34,16 +51,18 @@ export async function identify(req,e,db,session){
  return {...a,actor:a.role==='staff'?a.line:'admin',permissions:JSON.parse(a.permissions)}
 }
 export async function accounts(b,db,audit,e){
+ const label=b.action==='revoke'?'':text(b.name,100,'Name',true)
  if(b.action==='revoke'){
+  check(Number.isSafeInteger(+b.id),'Invalid account')
   check(!await db.one("SELECT 1 FROM pin_accounts WHERE username='owner' AND person=?",+b.id),'Reset the owner PIN instead',409)
   await e.DB.batch([db.q('UPDATE people SET revoked=1 WHERE id=?',+b.id),db.q('DELETE FROM browser_sessions WHERE person=?',+b.id),audit('revoke',b.id)])
   return Response.json({ok:true})
  }
  const secret=crypto.randomUUID()+crypto.randomUUID(),n=Number(b.duration)
  const rights=(b.permissions||'').split(',').filter(x=>permissions.includes(x))
- check(b.name?.trim()&&['staff','manager','integration'].includes(b.role)&&Number.isInteger(n)&&n>=1&&n<=365)
+ check(label&&['staff','manager','integration'].includes(b.role)&&Number.isInteger(n)&&n>=1&&n<=365)
  check(b.role!=='staff'||[1,2,3,4,5].includes(+b.line))
- await e.DB.batch([db.q('INSERT INTO people(name,role,line,permissions,digest,expires) VALUES(?,?,?,?,?,?)',b.name,b.role,b.role==='staff'?+b.line:null,JSON.stringify(rights),await hash(secret),Date.now()+n*day),audit('invite',b.name)])
+ await e.DB.batch([db.q('INSERT INTO people(name,role,line,permissions,digest,expires) VALUES(?,?,?,?,?,?)',label,b.role,b.role==='staff'?+b.line:null,JSON.stringify(rights),await hash(secret),Date.now()+n*day),audit('invite',label)])
  return Response.json({credential:secret})
 }
 export async function operations(db){
@@ -85,17 +104,18 @@ export async function external(req,u,e,db,a,audit){
   return Response.json({data:rows,next:rows.length===limit?rows.at(-1).id:null})
  }
  check(resource==='leads'&&req.method==='PUT'&&a.permissions.includes('lead'),'Lead write required',403)
- const raw=await req.text(),b=JSON.parse(raw),ext=b.external_id,k=req.headers.get('Idempotency-Key')
- check(typeof ext==='string'&&ext.length>0&&ext.length<200&&k?.length>=8)
+ const {raw,body:b}=await readJson(req),ext=b?.external_id,k=req.headers.get('Idempotency-Key')
+ check(typeof ext==='string'&&ext.length>0&&ext.length<200&&k?.length>=8&&k.length<=200,'Check external_id and Idempotency-Key')
  const fingerprint=await hash(raw),request=(a.id||'root')+':'+k
  const old=await db.one('SELECT fingerprint FROM requests WHERE k=?',request)
  const found=await db.one('SELECT lead FROM external_ids WHERE external=?',ext)
  if(old){check(old.fingerprint===fingerprint,'Key already used',409);return Response.json({id:found.lead,replay:true})}
  const cfg=await config(db),pnum=phone(b.phone)
- check(valid(pnum)&&b.customer?.trim()&&[1,2,3,4,5].includes(b.line)&&cfg.stages.includes(b.stage)&&Number.isSafeInteger(b.amount??0)&&(b.amount??0)>=0)
- const args=[b.line,pnum,b.customer,b.service||'',b.stage,b.amount||0,b.due||'']
- if(!found&&await db.one('SELECT id FROM leads WHERE phone=?',pnum))check(b.reason?.trim(),'Duplicate contact needs reason',409)
- const statements=found?[db.q('UPDATE leads SET line=?,phone=?,customer=?,service=?,stage=?,amount=?,due=? WHERE id=?',...args,found.lead)]:[db.q("INSERT INTO leads(line,phone,customer,service,stage,amount,due,reason,created,optout,notes) VALUES(?,?,?,?,?,?,?,?,?,0,'')",...args,b.reason||'',Date.now()),db.q('INSERT INTO external_ids VALUES(?,last_insert_rowid())',ext)]
+ const customer=text(b.customer,100,'Customer',true),service=text(b.service,100,'Service'),due=b.due||'',reason=text(b.reason,300,'Reason')
+ check(valid(pnum)&&[1,2,3,4,5].includes(b.line)&&cfg.stages.includes(b.stage)&&Number.isSafeInteger(b.amount??0)&&(b.amount??0)>=0&&(b.amount??0)<=maxAmount&&(!due||isDate(due)),'Check phone, line, stage, amount and due date')
+ const args=[b.line,pnum,customer,service,b.stage,b.amount||0,due]
+ if(!found&&await db.one('SELECT id FROM leads WHERE phone=?',pnum))check(reason,'Duplicate contact needs reason',409)
+ const statements=found?[db.q('UPDATE leads SET line=?,phone=?,customer=?,service=?,stage=?,amount=?,due=? WHERE id=?',...args,found.lead)]:[db.q("INSERT INTO leads(line,phone,customer,service,stage,amount,due,reason,created,optout,notes) VALUES(?,?,?,?,?,?,?,?,?,0,'')",...args,reason,Date.now()),db.q('INSERT INTO external_ids VALUES(?,last_insert_rowid())',ext)]
  await e.DB.batch([db.q('INSERT INTO requests VALUES(?,?,?)',request,fingerprint,Date.now()),...statements,audit('sync',ext)])
  return Response.json({id:(await db.one('SELECT lead FROM external_ids WHERE external=?',ext)).lead})
 }
