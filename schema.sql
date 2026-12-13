@@ -57,3 +57,6 @@ CREATE TABLE IF NOT EXISTS pin_accounts(username TEXT PRIMARY KEY, salt TEXT NOT
 CREATE TABLE IF NOT EXISTS browser_sessions(digest TEXT PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id), version TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS browser_sessions_expiry ON browser_sessions(expires);
 CREATE INDEX IF NOT EXISTS browser_sessions_person ON browser_sessions(person);
+
+-- One-time owner PIN bootstrap (consumed on first successful owner sign-in).
+CREATE TABLE IF NOT EXISTS pin_setup(username TEXT PRIMARY KEY, salt TEXT NOT NULL, digest TEXT NOT NULL);

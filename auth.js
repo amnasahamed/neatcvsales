@@ -58,6 +58,23 @@ async function readSignIn(req){
  catch{check(false,'Invalid sign-in data')}
 }
 
+// One-time owner bootstrap: an operator can insert a pin_setup row (salt + SHA-256 of salt:PIN)
+// directly in D1 when the workspace key is unavailable. The first correct sign-in creates the
+// real peppered owner account and deletes the setup row. Ignored once an owner PIN exists.
+async function claimOwnerSetup(db,e,pin,now){
+ let setup=null
+ try{setup=await db.one("SELECT salt,digest FROM pin_setup WHERE username='owner'")}catch{return}
+ if(!setup||await hash(setup.salt+':'+pin)!==setup.digest)return
+ if(await db.one("SELECT 1 FROM pin_accounts WHERE username='owner'"))return void await db.run("DELETE FROM pin_setup WHERE username='owner'")
+ const salt=randomToken(),verifier=hex(await crypto.subtle.sign('HMAC',await info(e),signatureData('owner',salt,pin)))
+ await e.DB.batch([
+  db.q("INSERT INTO people(name,role,line,permissions,expires) VALUES('Owner','admin',NULL,?,253402300799000)",JSON.stringify(permissions)),
+  db.q("INSERT INTO pin_accounts(username,salt,verifier,person) VALUES('owner',?,?,last_insert_rowid())",salt,verifier),
+  db.q("DELETE FROM pin_setup WHERE username='owner'"),
+  db.q("INSERT INTO audit VALUES(?,'admin','Owner PIN set up from one-time setup PIN','owner')",now)
+ ])
+}
+
 export async function sessionRoute(req,e,db,path){
  check(req.method==='POST','Method not allowed',405)
  origin(req)
@@ -74,6 +91,7 @@ export async function sessionRoute(req,e,db,path){
  await limit(db,'user',username,5,now)
  // Short PINs: also cap guesses per day so a 4-digit PIN cannot be brute-forced in days.
  await limit(db,'userday',username,20,now,dayMs)
+ if(username==='owner')await claimOwnerSetup(db,e,pin,now)
  const key=await info(e)
  const row=await db.one(`SELECT p.id,a.salt,a.verifier,p.expires FROM pin_accounts a JOIN people p ON p.id=a.person
  WHERE a.username=? AND p.revoked=0 AND p.expires>?`,username,now)
